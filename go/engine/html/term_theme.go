@@ -6,6 +6,8 @@ package html
 
 import (
 	"os"
+	"runtime"
+	"sync"
 
 	"charm.land/lipgloss/v2"
 )
@@ -80,9 +82,36 @@ type TermTheme struct {
 // own terminal background query -- true (the theme's dark-first default) when
 // stdin/stdout are not a terminal it can query (WASM never links this file, a
 // test binary's redirected I/O, a pipe) or the query otherwise fails.
+//
+// Windows is not queried: there lipgloss's read of the reply can't be
+// cancelled, so a console that never answers blocks the caller for good.
+// Callers that know their background use TermThemeFor and never query.
 // Example: out := RenderTerm(page, ctx, TermOptions{Theme: DefaultTermTheme()})
 func DefaultTermTheme() *TermTheme {
-	isDark := lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
+	return TermThemeFor(terminalIsDark())
+}
+
+var (
+	terminalDarkOnce sync.Once
+	terminalDark     = true
+)
+
+// terminalIsDark asks the terminal once per process: the query writes to the
+// terminal and reads its reply from stdin, which inside a running TUI races
+// the event loop for input, so it must not happen per render.
+func terminalIsDark() bool {
+	terminalDarkOnce.Do(func() {
+		if runtime.GOOS != "windows" {
+			terminalDark = lipgloss.HasDarkBackground(os.Stdin, os.Stdout)
+		}
+	})
+	return terminalDark
+}
+
+// TermThemeFor is the house terminal theme for a known background, with no
+// terminal query: for a TUI that has its own light/dark setting.
+// Example: theme := TermThemeFor(true) // dark
+func TermThemeFor(isDark bool) *TermTheme {
 	ld := lipgloss.LightDark(isDark)
 
 	var (
